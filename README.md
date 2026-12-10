@@ -1,121 +1,54 @@
-# Pipeline image multimodal (HuggingFace, modeles legers)
+# Object detection & segmentation pipeline
 
-Pipeline **Image -> Detection -> Crop -> Segmentation -> Projection** utilisant
-uniquement des modeles HuggingFace dans leur version la plus legere :
+An image pipeline built only from lightweight Hugging Face models: detect the objects in a photo, crop each one, segment it, and project the masks back onto the original image. Both models are trained on COCO, so detection and segmentation share the same classes (person, car, cat…).
 
-| Etape | Modele HuggingFace | Taille approx. |
-|-------|--------------------|----------------|
-| Detection d'objets | [`hustvl/yolos-tiny`](https://huggingface.co/hustvl/yolos-tiny) | ~110 Mo |
-| Segmentation       | [`facebook/maskformer-swin-tiny-coco`](https://huggingface.co/facebook/maskformer-swin-tiny-coco) | ~160 Mo |
+| Stage | Model | Size |
+|---|---|---|
+| Object detection | [`hustvl/yolos-tiny`](https://huggingface.co/hustvl/yolos-tiny) | ~110 MB |
+| Segmentation | [`facebook/maskformer-swin-tiny-coco`](https://huggingface.co/facebook/maskformer-swin-tiny-coco) | ~160 MB |
 
-Les deux modeles sont entraines sur COCO, ce qui garantit la coherence des
-classes entre detection et segmentation (chat, voiture, personne, etc.).
-
-## Installation
-
-Toutes les dependances sont dans `requirements.txt`. Si tu pars d'une
-installation fraiche :
+## Quick start
 
 ```bash
 pip install -r requirements.txt
+python main.py                          # COCO demo image, downloaded automatically
+python main.py my_image.jpg             # local file
+python main.py https://example.com/a.jpg
 ```
 
-## Arborescence
+The pipeline keeps detections with a confidence of 0.5 or more, saves each crop to `crops/`, computes a mask per crop and writes the final composite with coloured masks and bounding boxes to `resultat.png`.
 
-```
-devoir2/
-|- image_pipeline/
-|   |- __init__.py
-|   |- detection.py       # YOLOS-tiny : image -> detections
-|   |- segmentation.py    # MaskFormer-tiny : crop -> masque
-|   |- visualisation.py   # crop, projection de masque, composition
-|- main.py                # Pipeline complet (CLI)
-|- api.py                 # API FastAPI (optionnelle)
-|- requirements.txt
-|- README.md
-```
-
-## Utilisation
-
-### 1. Pipeline complet en ligne de commande
-
-```bash
-# Avec l'image de demo COCO (telechargee automatiquement)
-python main.py
-
-# Avec un fichier local
-python main.py mon_image.jpg
-
-# Avec une URL
-python main.py https://exemple.com/image.jpg
-```
-
-Le script va :
-1. charger l'image,
-2. detecter les objets avec YOLOS-tiny (filtre score >= 0.5),
-3. cropper chaque objet et le sauvegarder dans `crops/`,
-4. calculer un masque pour chaque crop avec MaskFormer-tiny,
-5. composer une image finale avec les masques colores + bounding boxes,
-6. l'enregistrer dans `resultat.png` et l'afficher si matplotlib est dispo.
-
-### 2. Modules individuels
-
-```bash
-python -m image_pipeline.detection mon_image.jpg
-python -m image_pipeline.segmentation mon_crop.png
-```
-
-Ou en Python :
+## Use it from Python
 
 ```python
 from PIL import Image
-from image_pipeline import (
-    detecter_objets, cropper_objet, segmenter_objet, composer_image_finale,
-)
+from image_pipeline import detecter_objets, cropper_objet, segmenter_objet, composer_image_finale
 
 img = Image.open("photo.jpg").convert("RGB")
 detections = detecter_objets(img, seuil_confiance=0.5)
-
-masques = []
-for det in detections:
-    crop = cropper_objet(img, det["box"])
-    masques.append(segmenter_objet(crop, label_cible=det["label"]))
-
-resultat = composer_image_finale(img, detections, masques)
-resultat.save("resultat.png")
+masks = [segmenter_objet(cropper_objet(img, d["box"]), label_cible=d["label"]) for d in detections]
+composer_image_finale(img, detections, masks).save("resultat.png")
 ```
 
-### 3. API FastAPI (optionnelle)
+## API
 
 ```bash
-uvicorn api:app --reload --port 8001
+uvicorn api:app --reload        # docs at http://localhost:8000/docs
 ```
 
-Documentation : http://localhost:8001/docs
+Endpoints: `POST /detecter` (detections only), `POST /pipeline` (full pipeline).
 
-| Methode | Route        | Entree         | Sortie                                      |
-|---------|--------------|----------------|---------------------------------------------|
-| POST    | `/detecter`  | image          | `{"detections": [...]}`                     |
-| POST    | `/pipeline`  | image          | PNG annote + header `X-Detections` (JSON)   |
+## Structure
 
-Exemple `curl` :
-
-```bash
-curl -X POST -F "image=@photo.jpg" http://localhost:8001/pipeline -o resultat.png
+```
+image_pipeline/
+  detection.py      YOLOS-tiny: image → detections
+  segmentation.py   MaskFormer-tiny: crop → mask
+  visualisation.py  cropping, mask projection, composition
+main.py             full pipeline (CLI)
+api.py              FastAPI service
 ```
 
-## Notes pedagogiques
+French documentation: [README.fr.md](README.fr.md).
 
-- **Coherence des classes** : YOLOS-tiny est entraine sur les 80 classes COCO ;
-  MaskFormer-swin-tiny-coco connait les 133 classes COCO-panoptic. La majorite
-  des classes "things" (objets) sont communes. Si le label YOLOS n'existe pas
-  cote MaskFormer, le module `segmentation.py` retombe sur "la classe majoritaire
-  du crop" (fallback foreground generique).
-- **Crop puis segmentation** : on aurait pu segmenter directement l'image
-  entiere, mais cropper d'abord est plus pedagogique (on isole chaque objet) et
-  donne de meilleurs masques sur les petits objets car MaskFormer voit alors
-  un crop "zoome".
-- **CPU only** : les deux modeles tournent sans GPU. Comptez quelques secondes
-  pour la detection puis ~1 s par crop pour la segmentation.
-- **Telechargements** : ~270 Mo au total au premier lancement, ensuite en cache
-  dans `~/.cache/huggingface/`.
+Marion Lovisolo · [marionlovisolo.com](https://marionlovisolo.com)
